@@ -1,0 +1,38 @@
+### 模型配置
+model_name_or_path: /root/autodl-tmp/models/Qwen2.5-7B-Instruct
+trust_remote_code: true
+
+### 训练方法 (LoRA + DeepSpeed ZeRO-2)
+stage: sft
+do_train: true
+finetuning_type: lora
+lora_rank: 16
+lora_alpha: 32
+lora_dropout: 0.05
+lora_target: all
+deepspeed: configs/ds_z2_config.json
+
+### 数据集配置
+dataset_dir: configs
+dataset: sft_opt_5k
+template: qwen
+cutoff_len: 2048
+overwrite_cache: true
+preprocessing_num_workers: 8
+
+### 输出与日志
+output_dir: outputs/checkpoints/sft_opt_lora
+logging_steps: 10
+save_steps: 200
+plot_loss: true
+overwrite_output_dir: true
+
+### 训练超参数 (与对照组严格控制变量一致)
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 16
+learning_rate: 1.0e-4
+num_train_epochs: 2.0
+lr_scheduler_type: cosine
+warmup_ratio: 0.05
+bf16: true
+ddp_timeout: 180000000

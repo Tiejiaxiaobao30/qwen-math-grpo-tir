@@ -1,0 +1,12 @@
+{
+  "source": "base_math500.json",
+  "source_sha256": "a1cfa9bddf66c0c723e6f3f44a7f87a407976378b7e6da0329675b704ce30529",
+  "grader": "scripts/01_eval_math500.py:is_math_equal",
+  "grader_sha256": "19a40c8eb59c35e07c7978f859c6cd65b5a08aeb310df71c07c09acf64ad4b79",
+  "total": 500,
+  "correct": 367,
+  "overall_accuracy": 73.4,
+  "original_correct": 367,
+  "extraction_changes": 0,
+  "changed_verdicts": []
+}

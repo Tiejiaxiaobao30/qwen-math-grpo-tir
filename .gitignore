@@ -1,0 +1,26 @@
+# ---- 运行时与缓存 ----
+.venv/
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.DS_Store
+Thumbs.db
+
+# ---- 原始语料：可由 scripts/00_download_data.py 重新下载 ----
+data/raw/numina_math_30k.jsonl
+
+# ---- LoRA 权重与分词器副本：单文件 161 MB，超过 GitHub 单文件 100 MB 限制 ----
+outputs/checkpoints/**/*.safetensors
+outputs/checkpoints/**/tokenizer.json
+outputs/checkpoints/**/vocab.json
+outputs/checkpoints/**/merges.txt
+
+# ---- 本地归档包（云端回传的整包备份） ----
+*.zip
+*.tar.gz
+*.tar
+*.7z
+
+# ---- 本地中间产物 ----
+data/badcases/*.csv
+*.partial
