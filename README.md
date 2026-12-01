@@ -1,13 +1,10 @@
-# qwen-math-grpo-tir
+# Qwen Math GRPO-TIR · 数学推理后训练与 Python 工具调用
 
-**面向复杂数学推理的大模型后训练与工具推理闭环**
-Qwen2.5-7B-Instruct · TRL (GRPO) · LoRA · SymPy · LLaMA-Factory (DeepSpeed ZeRO-2) · 2×RTX 4090
+基于 Qwen2.5-7B-Instruct 的 MATH-500 对照实验，覆盖定向 LoRA SFT、GRPO、Python 多轮工具推理、拒绝采样微调与按需路由。
 
-以 Qwen2.5-7B-Instruct 为基座，在 **MATH-500** 上用同一套判分口径，串起一条完整的后训练链路：
+同一批 500 道题上，原始 Instruct 用纯文本答对 **367 题**，GRPO 答对 **364 题**。给 GRPO 接入 Python 后，它解出了 **29 道纯文本答错的题**，同时失去了 45 道原本答对的题。项目由此考察两个问题：模型能从成功执行的工具轨迹中学到什么？什么时候值得切换到工具推理？
 
-> 零泄露数据治理 → Badcase 定向 SFT → 改进 GRPO → Agentic TIR 沙箱 → 拒绝采样再微调 → 置信度混合路由
-
-仓库保留**可复核的评测明细、训练日志、数据构建脚本和 LoRA 配置**；权重与原始语料因体积原因未入库（见 [§8](#8-未入库的内容)）。
+**无需 GPU 即可复盘。** 在仓库根目录运行 `python scripts/08_replay_router.py`，用已归档的预测复算按需路由（366/500）和两路事后择优的覆盖上限（393/500）。详见 [实验总表](PROJECT_SUMMARY.md)。
 
 ---
 
@@ -36,7 +33,7 @@ Qwen2.5-7B-Instruct · TRL (GRPO) · LoRA · SymPy · LLaMA-Factory (DeepSpeed Z
 | 两路互补上限 | **78.60%**（393/500） | CoT ∪ TIR 事后择优，非部署口径 |
 | 置信度路由 | **73.20%**（366/500） | CoT 优先，仅 6/500 题回退 TIR |
 
-一句话结论：**数据治理把随机 SFT 从 58.80% 拉回 67.00%，GRPO 再推到 72.80%；工具调用没有把平均分推过纯 CoT 基线，但把"代码执行成功率"从 69.02% 提升到 73.82%，并与 CoT 形成 78.60% 的互补覆盖。**
+同超参数下，定向 SFT 比随机 SFT 多答对 5 题。进一步调整学习率和训练轮数后，定向 SFT 达到 335/500。GRPO 直接从原始 Instruct 起训。两版 TIR-SFT 从同一个 GRPO 适配器起训，扩量后工具执行成功率升高，但最终少答对 4 题。
 
 ---
 
@@ -154,7 +151,7 @@ flowchart TD
 | [`00_download_data.py`](scripts/00_download_data.py) | `hf-mirror.com` 上的 MATH-500、NuminaMath-CoT | `data/raw/math500.jsonl`（500）<br/>`data/raw/numina_math_30k.jsonl`（30,000） | 流式下载 + 字段映射 + 条数/字段自检 |
 | [`01_eval_math500.py`](scripts/01_eval_math500.py) | `data/raw/math500.jsonl`<br/>基座模型 / LoRA | `outputs/eval_results/<name>.json` | 统一推理与判分引擎；`--test` 跑 10 组 CPU 单测 |
 | [`02_analyze_badcase.py`](scripts/02_analyze_badcase.py) | `base_math500.json` | `data/badcases/badcase_report.csv` | 截断/格式/学科分布统计，导出人工标注表 |
-| [`03_build_sft_data.py`](scripts/03_build_sft_data.py) | `numina_math_30k.jsonl`（前 20k）<br/>`math500.jsonl`（指纹）<br/>复用 `01` 的 `extract_boxed_answer` | `sft_random_5k.json`<br/>`sft_opt_5k.json` | 零泄露过滤、长度净化、短板定向配比 40% |
+| [`03_build_sft_data.py`](scripts/03_build_sft_data.py) | `numina_math_30k.jsonl`（前 20k）<br/>`math500.jsonl`（指纹）<br/>复用 `01` 的 `extract_boxed_answer` | `sft_random_5k.json`<br/>`sft_opt_5k.json` | 归一化题面排重、长度净化、短板定向配比 40% |
 | [`04_build_grpo_data.py`](scripts/04_build_grpo_data.py) | `numina_math_30k.jsonl`（后 10k）<br/>`math500.jsonl`<br/>复用 `03` 的归一化函数 | `grpo_3k.json` | 难度打分 + 仅保留题干/答案，采样 3,000 题 |
 | [`05_train_grpo.py`](scripts/05_train_grpo.py) | `grpo_3k.json`<br/>原始 Instruct | `outputs/checkpoints/grpo_improved_.../` | TRL GRPO + 复合奖励 + 零优势微批屏蔽 |
 | [`06_agent_tir_eval.py`](scripts/06_agent_tir_eval.py) | `math500.jsonl`<br/>基座 + 可选 LoRA | `base_tir_math500.json`<br/>`grpo_improved_tir_math500.json`<br/>`grpo_tir_sft_*_math500.json` | 多轮沙箱 TIR 评测，统计触发率/执行成功率/自纠 |
@@ -217,11 +214,12 @@ qwen-math-grpo-tir/
 │   ├── 00_download_data.py         # 镜像下载 MATH-500 + NuminaMath 前 30k
 │   ├── 01_eval_math500.py          # vLLM 批量推理 + boxed 提取 + SymPy 判分
 │   ├── 02_analyze_badcase.py       # 错题统计 → 人工标注 CSV
-│   ├── 03_build_sft_data.py        # 零泄露过滤 / 长度净化 / 短板重采样
+│   ├── 03_build_sft_data.py        # 归一化题面排重 / 长度净化 / 短板重采样
 │   ├── 04_build_grpo_data.py       # RL 题池：难度打分 + 3k 采样
 │   ├── 05_train_grpo.py            # 改进 GRPO（复合奖励 + 零优势微批屏蔽）
 │   ├── 06_agent_tir_eval.py        # AST 白名单沙箱 + 多轮 TIR 评测
-│   └── 07_build_tir_sft_and_train.py  # 拒绝采样 + Mask-Prompt 增量微调
+│   ├── 07_build_tir_sft_and_train.py  # 拒绝采样 + Mask-Prompt 增量微调
+│   └── 08_replay_router.py         # 按题 ID 回放路由与互补覆盖
 │
 ├── configs/
 │   ├── dataset_info.json           # LLaMA-Factory 数据集注册（ShareGPT）
@@ -279,11 +277,11 @@ qwen-math-grpo-tir/
 
 > 这套判分对基线做过一次重打分复核：`base_math500_rescore_summary.json` 记录 `extracted` 判分与原始判分**逐题一致（0 处变动）**，并保存了源文件与判分脚本的 SHA-256。
 
-### 4.2 零泄露数据治理
+### 4.2 训练池划分与题面去重
 
 NuminaMath 前 30,000 条按用途切两段，**SFT 用前 20k，RL 只用后 10k**，避免 RL 阶段反复见 SFT 原题。
 
-- **防泄露**：题干转小写、去非字母数字后做指纹，与 MATH-500 的 500 个指纹比对，命中即丢。
+- **防泄露**：题干转小写、去非字母数字后做指纹，与 MATH-500 的 500 个指纹比对，命中即丢。该检查覆盖规范化后相同的题面，语义改写和预训练数据重叠仍属未知。
 - **格式净化**：解答必须能提取非空 `\boxed{}`；字符数 `<150`（跳步）或 `>3200`（冗余）剔除。
 - **复读检测**：任意长句（>20 字符）重复 ≥3 次判为脏数据——这是从基线截断错题里学来的规则。
 - **定向配比**：按 Geometry / Precalculus / Intermediate Algebra 的短板关键词分桶，短板桶占 **40%**，其余 60%。
@@ -336,7 +334,7 @@ return loss * (~zero_adv.all()).to(loss.dtype)
 [`06_agent_tir_eval.py`](scripts/06_agent_tir_eval.py) 是一个"生成 → 执行 → 回灌"的状态机：
 
 1. **AST 静态审计**：只允许 `math / fractions / itertools / sympy / cmath / decimal / functools`；`eval / exec / open / __import__ / compile / input` 一律拦截。
-2. **子进程隔离**：`python -I -c`（隔离模式，屏蔽用户环境与当前目录导入），3 秒超时，只回传 `stdout` 末 500 字符或 `stderr` 最后一行。
+2. **子进程隔离**：`python -I -c`（隔离模式，屏蔽用户环境与当前目录导入），3 秒超时，只回传 `stdout` 前 500 字符或 `stderr` 最后一行。
 3. **幻觉截断**：模型经常在写完代码后自己"脑补"一段 `Observation:`。控制器在第一个闭合 ` ``` ` 处截断，只把代码块交给沙箱，并用 `stop=["Observation:", "\nObservation:"]` 阻止自问自答。
 4. **多轮闭环**：最多 3 轮工具调用；第 3 轮后强制追加 `Now write the final answer in \boxed{}:` 收尾。若中途报错后修复并最终答对，计为一次 `self_corrected`。
 
@@ -395,10 +393,12 @@ else:
 环境：Python 3.10+、PyTorch 2.6.0+cu124、vLLM 0.8.5、TRL 0.19.1、LLaMA-Factory（SFT 侧）。以下路径中的 `/root/autodl-tmp` 为云端约定，请按本机修改。
 
 ```bash
+mkdir -p outputs/reruns
 # 0) 依赖
 python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-pip install "torch==2.6.0" "vllm==0.8.5" "trl==0.19.1" peft transformers accelerate
+pip install "antlr4-python3-runtime==4.11.1"
+# GPU 阶段分别使用 vLLM 0.8.5 推理环境、TRL 0.19.1 训练环境及 LLaMA-Factory SFT 环境。
 
 # 1) 数据 + 判分自测（CPU 即可）
 python scripts/00_download_data.py
@@ -407,8 +407,8 @@ python scripts/01_eval_math500.py --test               # 期望 10/10
 # 2) 基线评测 + 错因归因
 python scripts/01_eval_math500.py \
   --model_path /root/autodl-tmp/models/Qwen2.5-7B-Instruct \
-  --output_file outputs/eval_results/base_math500.json --max_tokens 2048
-python scripts/02_analyze_badcase.py
+  --output_file outputs/reruns/base_math500.json --max_tokens 2048
+python scripts/02_analyze_badcase.py --input outputs/reruns/base_math500.json
 
 # 3) 数据构建
 python scripts/03_build_sft_data.py
@@ -420,33 +420,33 @@ llamafactory-cli train configs/sft_opt.yaml
 
 # 5) 改进 GRPO（2 卡；启动命令按 TRL/accelerate 惯例，归档未保存原始命令）
 accelerate launch --num_processes 2 scripts/05_train_grpo.py --mode improved \
-  --output_dir outputs/checkpoints/grpo_improved_1280_80steps
+  --output_dir outputs/reruns/grpo
 
 # 6) TIR 评测（基座 / GRPO / TIR-SFT 三种适配器换 --lora_path 即可）
 python scripts/06_agent_tir_eval.py \
   --model_path /root/autodl-tmp/models/Qwen2.5-7B-Instruct \
-  --lora_path outputs/checkpoints/grpo_improved_1280_80steps_20261130_133019 \
-  --output_file outputs/eval_results/grpo_improved_tir_math500.json --tp 1
+  --lora_path outputs/reruns/grpo \
+  --output_file outputs/reruns/grpo_tir.json --tp 1
 
 # 7) TIR-SFT：先采样，再训练（输出目录必须为空）
 python scripts/07_build_tir_sft_and_train.py --stage sample \
-  --adapter outputs/checkpoints/grpo_improved_1280_80steps_20261130_133019 \
-  --data data/processed/tir_sft_train.jsonl --limit 1000 --offset 0
+  --adapter outputs/reruns/grpo \
+  --data outputs/reruns/tir_sft_train.jsonl --limit 1000 --offset 0
 python scripts/07_build_tir_sft_and_train.py --stage train \
-  --adapter outputs/checkpoints/grpo_improved_1280_80steps_20261130_133019 \
-  --data data/processed/tir_sft_train.jsonl \
-  --output-dir outputs/checkpoints/grpo_tir_sft_lora
+  --adapter outputs/reruns/grpo \
+  --data outputs/reruns/tir_sft_train.jsonl \
+  --output-dir outputs/reruns/grpo_tir_sft_lora
 ```
 
 扩量版只是换采样区间、合并结果再训练：
 
 ```bash
 python scripts/07_build_tir_sft_and_train.py --stage sample \
-  --data data/processed/tir_sft_q1001_3000.jsonl --limit 2000 --offset 1000
-# 将 23 条 + 43 条合并为 tir_sft_all3k_accepted.jsonl 后：
+  --adapter outputs/reruns/grpo --data outputs/reruns/tir_sft_q1001_3000.jsonl --limit 2000 --offset 1000
+cat outputs/reruns/tir_sft_train.jsonl outputs/reruns/tir_sft_q1001_3000.jsonl > outputs/reruns/tir_sft_all3k_accepted.jsonl
 python scripts/07_build_tir_sft_and_train.py --stage train \
-  --data data/processed/tir_sft_all3k_accepted.jsonl \
-  --output-dir outputs/checkpoints/grpo_tir_sft_all3k_lora
+  --adapter outputs/reruns/grpo --data outputs/reruns/tir_sft_all3k_accepted.jsonl \
+  --output-dir outputs/reruns/grpo_tir_sft_all3k_lora
 ```
 
 冒烟建议：训练前跑 `--smoke_test`（16 题 2 步）确认双卡采样与反传正常，对应 `outputs/checkpoints/smoke_test_b1_ga16/`。
@@ -491,7 +491,7 @@ python scripts/07_build_tir_sft_and_train.py --stage train \
 | 内容 | 体积 | 原因 | 如何获得 |
 | --- | ---: | --- | --- |
 | `data/raw/numina_math_30k.jsonl` | 47 MB | 原始语料，可重新下载 | `python scripts/00_download_data.py` |
-| `*.safetensors`（4 份 LoRA） | 161 MB/份 | 单文件超过 GitHub 100 MB 限制 | 按 [§5](#5-复现) 重训，或从 Releases 另发 |
+| `adapter_model.safetensors`（本地归档 3 份） | 约 162 MB/份 | GRPO 和两版 TIR-SFT 的大文件权重单独归档 | 使用实验备份，或按 [§5](#5-复现) 重新训练 |
 | `tokenizer.json` / `vocab.json` / `merges.txt` | 11 MB / 2.7 MB / 1.6 MB | 基座模型自带，无需重复入库 | 跟随基座模型 |
 | 根目录 `*.zip` / `*.tar.gz` 备份包 | 4.5–306 MB | 云端回传整包，非源码 | 本地留存 |
 | `data/badcases/badcase_report.csv` | 含人工标注 | 个人标注过程文件 | `02_analyze_badcase.py` 重新导出 |

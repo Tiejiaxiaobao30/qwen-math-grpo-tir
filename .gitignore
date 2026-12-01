@@ -24,3 +24,4 @@ outputs/checkpoints/**/merges.txt
 # ---- 本地中间产物 ----
 data/badcases/*.csv
 *.partial
+outputs/reruns/
